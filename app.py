@@ -24,6 +24,7 @@ import variable_substitution as vs
 import campaign_tracking as ct
 import account_tiers as at
 import warmup_scheduler as ws
+import account_pool as ap
 
 # Fix Windows console encoding
 if sys.platform == 'win32':
@@ -1468,6 +1469,130 @@ def complete_warmup(username):
             return jsonify({'success': True, 'message': f'Warmup completed for {username}'})
         else:
             return jsonify({'success': False, 'error': 'No active warmup found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# ==================== ACCOUNT POOL API ====================
+
+@app.route('/api/pool/status', methods=['GET'])
+def get_pool_status():
+    """Get complete account pool status"""
+    try:
+        status = ap.get_pool_status()
+        capacity = ap.get_pool_capacity()
+        status['capacity'] = capacity
+        return jsonify({'success': True, 'pool': status})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/accounts', methods=['GET'])
+def list_pool_accounts():
+    """List all accounts in the pool"""
+    try:
+        accounts = ap.list_accounts()
+        return jsonify({'success': True, 'accounts': accounts})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/add', methods=['POST'])
+def add_pool_account():
+    """Add an account to the rotation pool"""
+    try:
+        data = request.json
+        username = data.get('username')
+        password = data.get('password')
+        account_tier = data.get('account_tier', 'nueva')
+        notes = data.get('notes', '')
+
+        if not username or not password:
+            return jsonify({'success': False, 'error': 'Username and password required'}), 400
+
+        tier = at.get_tier(account_tier)
+        if not tier:
+            return jsonify({'success': False, 'error': f'Invalid tier: {account_tier}'}), 400
+
+        success = ap.add_account(username, password, account_tier, notes)
+        if success:
+            return jsonify({'success': True, 'message': f'Account {username} added to pool'})
+        else:
+            return jsonify({'success': False, 'error': f'Account {username} already exists in pool'}), 409
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/remove/<username>', methods=['DELETE'])
+def remove_pool_account(username):
+    """Remove an account from the pool"""
+    try:
+        success = ap.remove_account(username)
+        if success:
+            return jsonify({'success': True, 'message': f'Account {username} removed'})
+        else:
+            return jsonify({'success': False, 'error': 'Account not found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/enable/<username>', methods=['POST'])
+def enable_pool_account(username):
+    """Enable an account in the pool"""
+    try:
+        success = ap.enable_account(username)
+        if success:
+            return jsonify({'success': True, 'message': f'Account {username} enabled'})
+        else:
+            return jsonify({'success': False, 'error': 'Account not found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/disable/<username>', methods=['POST'])
+def disable_pool_account(username):
+    """Disable an account (skipped during rotation)"""
+    try:
+        success = ap.disable_account(username)
+        if success:
+            return jsonify({'success': True, 'message': f'Account {username} disabled'})
+        else:
+            return jsonify({'success': False, 'error': 'Account not found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/cooldown/<username>', methods=['POST'])
+def set_pool_cooldown(username):
+    """Put an account in cooldown"""
+    try:
+        data = request.json or {}
+        hours = data.get('hours', 1.0)
+        reason = data.get('reason', 'Manual cooldown')
+
+        ap.set_cooldown(username, hours=hours, reason=reason)
+        return jsonify({'success': True, 'message': f'Account {username} in cooldown for {hours}h'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/next', methods=['GET'])
+def get_next_pool_account():
+    """Get the next available account for sending"""
+    try:
+        account = ap.get_next_available_account()
+        if account:
+            # Don't expose password in response
+            safe_account = {
+                'username': account['username'],
+                'account_tier': account['account_tier'],
+                'dm_sent_today': account['dm_sent_today'],
+                'dm_sent_this_hour': account['dm_sent_this_hour']
+            }
+            return jsonify({'success': True, 'account': safe_account})
+        else:
+            return jsonify({'success': False, 'error': 'No accounts available (all at limit or in cooldown)'}), 503
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/pool/capacity', methods=['GET'])
+def get_pool_capacity():
+    """Get remaining sending capacity across all accounts"""
+    try:
+        capacity = ap.get_pool_capacity()
+        return jsonify({'success': True, 'capacity': capacity})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 

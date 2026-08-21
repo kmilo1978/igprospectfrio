@@ -18,6 +18,7 @@ if sys.platform == 'win32':
 from instagram_client import InstagramClient
 import account_tiers as at
 import warmup_scheduler as ws
+import account_pool as ap
 
 def extract_username_from_url(instagram_url):
     """Extract Instagram username from URL or handle"""
@@ -251,6 +252,157 @@ def send_bulk_from_csv(csv_file, message_file, account_tier=None, start_row=1,
     print(f"Remaining: {len(usernames) - sent_count - failed_count}")
     print("=" * 60)
 
+def send_bulk_with_rotation(csv_file, message_file, start_row=1):
+    """
+    Send DMs using account rotation from the account pool.
+    
+    Automatically rotates between accounts when one hits its limit.
+    Each account respects its own tier and warmup limits.
+    
+    Args:
+        csv_file: Path to CSV file
+        message_file: Path to message template
+        start_row: Row to start from
+    """
+    # Check pool has accounts
+    pool_status = ap.get_pool_status()
+    if pool_status["total_accounts"] == 0:
+        print("[!] No accounts in pool. Add accounts first:")
+        print("    Use the web dashboard or API: POST /api/pool/add")
+        return
+
+    print(f"[*] Account Pool: {pool_status['total_accounts']} accounts, {pool_status['available_now']} available")
+    
+    capacity = ap.get_pool_capacity()
+    print(f"[*] Pool capacity: {capacity['remaining_today']} DMs remaining today, {capacity['remaining_this_hour']}/hr")
+
+    # Read message template
+    try:
+        with open(message_file, 'r', encoding='utf-8') as f:
+            message = f.read().strip()
+    except FileNotFoundError:
+        print(f"[!] Message file not found: {message_file}")
+        return
+
+    print(f"[*] Message to send:")
+    print("-" * 60)
+    print(message)
+    print("-" * 60)
+
+    # Read CSV file
+    try:
+        df = pd.read_csv(csv_file)
+    except FileNotFoundError:
+        print(f"[!] CSV file not found: {csv_file}")
+        return
+
+    print(f"[*] Loaded {len(df)} entries from CSV")
+
+    # Extract usernames
+    usernames = []
+    for idx, row in df.iterrows():
+        if idx + 1 < start_row:
+            continue
+        if 'instagram' in df.columns and pd.notna(row['instagram']):
+            username = extract_username_from_url(row['instagram'])
+            if username:
+                artist_name = row['name'] if 'name' in df.columns else username
+                usernames.append({
+                    'username': username,
+                    'artist_name': artist_name,
+                    'row_num': idx + 1
+                })
+
+    print(f"[*] Found {len(usernames)} contacts with Instagram accounts")
+    print(f"[*] Mode: ACCOUNT ROTATION")
+    print()
+
+    # Send DMs with rotation
+    sent_count = 0
+    failed_count = 0
+    current_client = None
+    current_account = None
+    accounts_used = set()
+
+    for i, artist in enumerate(usernames, 1):
+        # Get next available account
+        next_account = ap.get_next_available_account()
+
+        if not next_account:
+            print(f"\n[!] All accounts exhausted (at their limits).")
+            print(f"[*] Try again later when cooldowns/limits reset.")
+            break
+
+        # Switch client if account changed
+        if current_account is None or next_account["username"] != current_account["username"]:
+            if current_account:
+                print(f"\n[*] Rotating: {current_account['username']} -> {next_account['username']}")
+
+            current_account = next_account
+            accounts_used.add(current_account["username"])
+
+            # Login with new account
+            print(f"[*] Logging in as {current_account['username']} (tier: {current_account['account_tier']})...")
+            current_client = InstagramClient()
+            current_client.username = current_account["username"]
+            current_client.password = current_account["password"]
+
+            if not current_client.login():
+                print(f"[!] Login failed for {current_account['username']}. Putting in cooldown.")
+                ap.set_cooldown(current_account["username"], hours=1.0, reason="Login failed")
+                current_account = None
+                continue
+
+        # Get delay for this account
+        delay_min, delay_max = ap.get_delay_for_account(current_account["username"])
+        delay = random.randint(delay_min, delay_max)
+        current_client.delay_between_dms = delay
+
+        target_username = artist['username']
+        artist_name = artist['artist_name']
+
+        print(f"[{i}/{len(usernames)}] [{current_account['username']}] {artist_name} (@{target_username})...", end=' ', flush=True)
+
+        try:
+            success, msg = current_client.send_dm(target_username, message)
+
+            if success:
+                sent_count += 1
+                ap.record_dm_sent(current_account["username"], success=True)
+                print("[+] Sent")
+            else:
+                if "rate limit" in msg.lower() or "wait" in msg.lower():
+                    print(f"[!] Rate limited")
+                    ap.set_cooldown(current_account["username"], hours=1.0, reason="Rate limited by Instagram")
+                    current_account = None  # Force rotation on next iteration
+                else:
+                    failed_count += 1
+                    ap.record_dm_sent(current_account["username"], success=False)
+                    print(f"[!] Failed: {msg}")
+        except Exception as e:
+            failed_count += 1
+            print(f"[!] Error: {str(e)}")
+            continue
+
+    # Summary
+    print("\n" + "=" * 60)
+    print("ROTATION SUMMARY")
+    print("=" * 60)
+    print(f"Total contacts: {len(usernames)}")
+    print(f"Successfully sent: {sent_count}")
+    print(f"Failed: {failed_count}")
+    print(f"Remaining: {len(usernames) - sent_count - failed_count}")
+    print(f"Accounts used: {len(accounts_used)} ({', '.join(accounts_used)})")
+    print("=" * 60)
+
+    # Final pool status
+    final_status = ap.get_pool_status()
+    print(f"\nPool status after run:")
+    print(f"  Total DMs today (all accounts): {final_status['total_dm_today']}")
+    print(f"  Accounts still available: {final_status['available_now']}")
+    print(f"  Accounts in cooldown: {final_status['in_cooldown']}")
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Send bulk DMs from CSV file with smart rate limiting')
     parser.add_argument('csv_file', help='Path to CSV file with Instagram usernames')
@@ -265,8 +417,19 @@ if __name__ == '__main__':
     parser.add_argument('--delay-max', type=int, help='Override maximum delay (seconds)')
     parser.add_argument('--start-warmup', action='store_true',
                         help='Start a warmup schedule for this account')
+    parser.add_argument('--rotate-accounts', '-r', action='store_true',
+                        help='Use account pool rotation (sends from multiple accounts)')
     
     args = parser.parse_args()
+    
+    # Rotation mode
+    if args.rotate_accounts:
+        send_bulk_with_rotation(
+            args.csv_file,
+            args.message_file,
+            start_row=args.start_row
+        )
+        sys.exit(0)
     
     # Start warmup if requested
     if args.start_warmup and args.tier:

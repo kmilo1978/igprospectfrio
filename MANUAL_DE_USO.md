@@ -12,6 +12,7 @@
 8. [API Reference](#api-reference)
 9. [Buenas Practicas](#buenas-practicas)
 10. [Solucion de Problemas](#solucion-de-problemas)
+11. [Rotacion de Cuentas (Multi-Account)](#rotacion-de-cuentas-multi-account)
 
 ---
 
@@ -453,6 +454,168 @@ igprospectfrio/
 
 - **Repositorio**: https://github.com/kmilo1978/igprospectfrio
 - **Issues**: https://github.com/kmilo1978/igprospectfrio/issues
+
+---
+
+## Rotacion de Cuentas (Multi-Account)
+
+El sistema permite usar multiples cuentas de Instagram en rotacion para maximizar el volumen de outreach sin exceder los limites de ninguna cuenta individual.
+
+### Como funciona
+
+1. Registras varias cuentas en el "pool" (cada una con su tier)
+2. El sistema envia DMs desde la primera cuenta disponible
+3. Cuando una cuenta alcanza su limite horario/diario, rota a la siguiente
+4. Si Instagram rate-limita una cuenta, se pone en cooldown automatico
+5. Continua enviando desde las cuentas restantes
+
+### Agregar cuentas al pool
+
+#### Via API (Dashboard corriendo)
+
+```bash
+# Agregar cuenta nueva
+curl -X POST http://localhost:8000/api/pool/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "cuenta1",
+    "password": "pass123",
+    "account_tier": "nueva",
+    "notes": "Cuenta para pruebas"
+  }'
+
+# Agregar cuenta establecida
+curl -X POST http://localhost:8000/api/pool/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "cuenta2",
+    "password": "pass456",
+    "account_tier": "establecida",
+    "notes": "Cuenta principal"
+  }'
+
+# Agregar cuenta muy establecida
+curl -X POST http://localhost:8000/api/pool/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "cuenta3",
+    "password": "pass789",
+    "account_tier": "muy_establecida",
+    "notes": "Cuenta antigua"
+  }'
+```
+
+### Enviar DMs con rotacion (CLI)
+
+```bash
+python send_bulk_from_csv.py leads.csv mensaje.txt --rotate-accounts
+```
+
+Tambien puedes combinar con `--start-row`:
+
+```bash
+python send_bulk_from_csv.py leads.csv mensaje.txt --rotate-accounts --start-row 50
+```
+
+### Ver estado del pool
+
+```bash
+curl http://localhost:8000/api/pool/status
+```
+
+Respuesta ejemplo:
+```json
+{
+  "success": true,
+  "pool": {
+    "total_accounts": 3,
+    "active_accounts": 3,
+    "available_now": 2,
+    "in_cooldown": 1,
+    "at_daily_limit": 0,
+    "at_hourly_limit": 1,
+    "total_dm_today": 45,
+    "capacity": {
+      "remaining_today": 85,
+      "remaining_this_hour": 18
+    },
+    "accounts": [
+      {
+        "username": "cuenta1",
+        "account_tier": "nueva",
+        "is_active": true,
+        "dm_sent_today": 10,
+        "dm_sent_this_hour": 3,
+        "max_dm_hour": 4,
+        "max_dm_day": 12,
+        "is_available": true,
+        "in_cooldown": false,
+        "at_hourly_limit": false,
+        "at_daily_limit": false
+      }
+    ]
+  }
+}
+```
+
+### Gestion de cuentas del pool
+
+| Accion | Comando |
+|--------|---------|
+| Listar cuentas | `curl http://localhost:8000/api/pool/accounts` |
+| Ver estado completo | `curl http://localhost:8000/api/pool/status` |
+| Ver capacidad restante | `curl http://localhost:8000/api/pool/capacity` |
+| Ver siguiente disponible | `curl http://localhost:8000/api/pool/next` |
+| Deshabilitar cuenta | `curl -X POST http://localhost:8000/api/pool/disable/cuenta1` |
+| Habilitar cuenta | `curl -X POST http://localhost:8000/api/pool/enable/cuenta1` |
+| Poner en cooldown | `curl -X POST http://localhost:8000/api/pool/cooldown/cuenta1 -H "Content-Type: application/json" -d '{"hours": 2, "reason": "Descanso manual"}'` |
+| Eliminar cuenta | `curl -X DELETE http://localhost:8000/api/pool/remove/cuenta1` |
+
+### Ejemplo de rotacion en accion
+
+```
+[*] Account Pool: 3 accounts, 3 available
+[*] Pool capacity: 95 DMs remaining today, 25/hr
+[*] Logging in as cuenta1 (tier: nueva)...
+[1/100] [cuenta1] Juan (@juanperez)... [+] Sent
+[2/100] [cuenta1] Maria (@marialopez)... [+] Sent
+[3/100] [cuenta1] Carlos (@carlosr)... [+] Sent
+[*] Rotating: cuenta1 -> cuenta2
+[*] Logging in as cuenta2 (tier: establecida)...
+[4/100] [cuenta2] Laura (@laurag)... [+] Sent
+...
+[15/100] [cuenta2] Pedro (@pedrox)... [!] Rate limited
+[*] Account cuenta2 in cooldown for 1h
+[*] Rotating: cuenta2 -> cuenta3
+[*] Logging in as cuenta3 (tier: muy_establecida)...
+[16/100] [cuenta3] Ana (@anita)... [+] Sent
+```
+
+### Capacidad total con rotacion
+
+| Pool ejemplo | DMs/dia total | DMs/hora total |
+|--------------|---------------|----------------|
+| 1 cuenta nueva | 10-15 | 3-5 |
+| 1 nueva + 1 crecimiento | 30-45 | 8-13 |
+| 1 nueva + 1 establecida + 1 muy establecida | 80-105 | 21-30 |
+| 3 cuentas establecidas | 90-120 | 24-30 |
+| 5 cuentas muy establecidas | 200-250 | 50-75 |
+
+### Seguridad del pool
+
+- El archivo `account_pool.json` contiene credenciales y **nunca se sube a git**
+- Esta incluido en `.gitignore` automaticamente
+- Las API no exponen passwords en las respuestas
+- Si usas el dashboard en red publica, protege con autenticacion
+
+### Recomendaciones para rotacion
+
+1. **Usa cuentas del mismo nicho** - Que todas tengan perfil coherente con tu oferta
+2. **Varia los mensajes** - No uses el mismo mensaje exacto desde todas las cuentas
+3. **No abuses** - Aunque puedas enviar 200+/dia con pool, se prudente
+4. **IPs diferentes** - Idealmente cada cuenta desde IP diferente (proxies)
+5. **Perfiles completos** - Todas las cuentas deben tener foto, bio, posts
+6. **Actividad organica** - Mantiene actividad natural en todas las cuentas del pool
 
 ---
 
