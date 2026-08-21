@@ -361,14 +361,39 @@
                         </div>
 
                         <div class="form-group">
-                            <label>Rate Limits</label>
+                            <label for="accountTier">Account Type (Age-Based Rate Limits)</label>
+                            <select id="accountTier" name="account_tier" onchange="updateRateLimitsFromTier()">
+                                <option value="nueva">Nueva (< 1 mes) - 10-15 DMs/día</option>
+                                <option value="crecimiento">En crecimiento (1-3 meses) - 20-30 DMs/día</option>
+                                <option value="establecida" selected>Establecida (3-6 meses) - 30-40 DMs/día</option>
+                                <option value="muy_establecida">Muy establecida (> 6 meses) - 40-50 DMs/día</option>
+                            </select>
+                            <div class="small-text">Select based on account age for safe, optimized rate limits</div>
+                        </div>
+
+                        <div id="tierInfo" style="background: #f0f9ff; border: 1px solid #bae6fd; padding: 12px; border-radius: 8px; margin-bottom: 20px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <div>
+                                    <strong style="color: #0369a1;">Establecida (3-6 meses)</strong>
+                                    <div style="font-size: 12px; color: #0c4a6e; margin-top: 4px;">
+                                        <span id="tierDmDay">30-40 DMs/día</span> • 
+                                        <span id="tierDmHour">8-10 DMs/hora</span> • 
+                                        <span id="tierDelay">3-4 min delay</span> • 
+                                        <span id="tierWarmup">1 semana calentamiento</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Rate Limits (Auto-filled from account type - adjust if needed)</label>
                             <div class="rate-limits">
                                 <div>
-                                    <input type="number" id="dm_per_hour" name="dm_per_hour" value="40" min="1" max="60" required>
+                                    <input type="number" id="dm_per_hour" name="dm_per_hour" value="9" min="1" max="60" required>
                                     <div class="small-text">DMs per hour</div>
                                 </div>
                                 <div>
-                                    <input type="number" id="dm_per_day" name="dm_per_day" value="150" min="1" max="200" required>
+                                    <input type="number" id="dm_per_day" name="dm_per_day" value="35" min="1" max="200" required>
                                     <div class="small-text">DMs per day</div>
                                 </div>
                             </div>
@@ -378,11 +403,11 @@
                             <label>Delay Between Messages (Random Range)</label>
                             <div class="rate-limits" style="grid-template-columns: 1fr 1fr;">
                                 <div>
-                                    <input type="number" id="delay_min" name="delay_min" value="90" min="30" max="300" required>
+                                    <input type="number" id="delay_min" name="delay_min" value="180" min="30" max="600" required>
                                     <div class="small-text">Min delay (seconds)</div>
                                 </div>
                                 <div>
-                                    <input type="number" id="delay_max" name="delay_max" value="180" min="30" max="300" required>
+                                    <input type="number" id="delay_max" name="delay_max" value="240" min="30" max="600" required>
                                     <div class="small-text">Max delay (seconds)</div>
                                 </div>
                             </div>
@@ -847,6 +872,95 @@
                 document.getElementById('startBtn').disabled = false;
             }
         }
+
+        // Account Tier Rate Limit Management
+        const ACCOUNT_TIERS = {
+            'nueva': {
+                name: 'Nueva (< 1 mes)',
+                dm_per_hour_min: 3,
+                dm_per_hour_max: 5,
+                dm_per_day_min: 10,
+                dm_per_day_max: 15,
+                delay_min: 300,
+                delay_max: 600,
+                warmup_weeks: '3-4 semanas'
+            },
+            'crecimiento': {
+                name: 'En crecimiento (1-3 meses)',
+                dm_per_hour_min: 5,
+                dm_per_hour_max: 8,
+                dm_per_day_min: 20,
+                dm_per_day_max: 30,
+                delay_min: 240,
+                delay_max: 300,
+                warmup_weeks: '2 semanas'
+            },
+            'establecida': {
+                name: 'Establecida (3-6 meses)',
+                dm_per_hour_min: 8,
+                dm_per_hour_max: 10,
+                dm_per_day_min: 30,
+                dm_per_day_max: 40,
+                delay_min: 180,
+                delay_max: 240,
+                warmup_weeks: '1 semana'
+            },
+            'muy_establecida': {
+                name: 'Muy establecida (> 6 meses)',
+                dm_per_hour_min: 10,
+                dm_per_hour_max: 15,
+                dm_per_day_min: 40,
+                dm_per_day_max: 50,
+                delay_min: 180,
+                delay_max: 180,
+                warmup_weeks: '3-5 días'
+            }
+        };
+
+        function updateRateLimitsFromTier() {
+            const tierId = document.getElementById('accountTier').value;
+            const tier = ACCOUNT_TIERS[tierId];
+            
+            if (!tier) return;
+
+            // Update form fields with middle-of-range defaults
+            const dmPerHour = Math.round((tier.dm_per_hour_min + tier.dm_per_hour_max) / 2);
+            const dmPerDay = Math.round((tier.dm_per_day_min + tier.dm_per_day_max) / 2);
+            
+            document.getElementById('dm_per_hour').value = dmPerHour;
+            document.getElementById('dm_per_day').value = dmPerDay;
+            document.getElementById('delay_min').value = tier.delay_min;
+            document.getElementById('delay_max').value = tier.delay_max;
+
+            // Update tier info display
+            const tierInfo = document.getElementById('tierInfo');
+            tierInfo.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <strong style="color: #0369a1;">${tier.name}</strong>
+                        <div style="font-size: 12px; color: #0c4a6e; margin-top: 4px;">
+                            <span id="tierDmDay">${tier.dm_per_day_min}-${tier.dm_per_day_max} DMs/día</span> • 
+                            <span id="tierDmHour">${tier.dm_per_hour_min}-${tier.dm_per_hour_max} DMs/hora</span> • 
+                            <span id="tierDelay">${Math.round(tier.delay_min/60)}-${Math.round(tier.delay_max/60)} min delay</span> • 
+                            <span id="tierWarmup">${tier.warmup_weeks} calentamiento</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // Update max attributes for validation
+            document.getElementById('dm_per_hour').max = tier.dm_per_hour_max;
+            document.getElementById('dm_per_day').max = tier.dm_per_day_max;
+            document.getElementById('delay_min').max = tier.delay_max;
+            document.getElementById('delay_max').max = tier.delay_max;
+
+            addLog(`Rate limits updated for ${tier.name}: ${dmPerHour}/hr, ${dmPerDay}/day`, 'info');
+        }
+
+        // Initialize tier on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            updateRateLimitsFromTier();
+        });
     </script>
 </body>
 </html>

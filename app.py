@@ -22,6 +22,7 @@ import campaign_manager as cm
 import google_drive_client as gdc
 import variable_substitution as vs
 import campaign_tracking as ct
+import account_tiers as at
 
 # Fix Windows console encoding
 if sys.platform == 'win32':
@@ -523,9 +524,14 @@ def add_log(message, log_type='info'):
     if len(campaign_state['logs']) > 100:
         campaign_state['logs'] = campaign_state['logs'][-100:]
 
-def run_outreach_campaign(username, password, usernames, message, dm_per_hour, dm_per_day, delay_min, delay_max, twofa_code=None):
+def run_outreach_campaign(username, password, usernames, message, dm_per_hour, dm_per_day, delay_min, delay_max, twofa_code=None, account_tier=None):
     """Background thread for running outreach campaign"""
     global campaign_state
+
+    # Log account tier info if provided
+    if account_tier:
+        tier_info = at.get_tier_for_display(account_tier)
+        add_log(f"Account tier: {tier_info.get('tier_name', account_tier)}", "info")
 
     try:
         # Initialize tracking results collection
@@ -1105,11 +1111,20 @@ def start_outreach():
         twofa_code = request.form.get('twofa_code')
         message = request.form.get('message')
         campaign_id = request.form.get('campaign_id')
+        account_tier = request.form.get('account_tier', 'establecida')
         dm_per_hour = int(request.form.get('dm_per_hour', 40))
         dm_per_day = int(request.form.get('dm_per_day', 150))
         delay_min = int(request.form.get('delay_min', 90))
         delay_max = int(request.form.get('delay_max', 180))
         sheet_url = request.form.get('sheet_url')
+
+        # Validate rate limits against account tier
+        is_valid, validation_error = at.validate_rate_limits(
+            account_tier, dm_per_hour, dm_per_day, delay_min, delay_max
+        )
+        if not is_valid:
+            add_log(f"Rate limit warning for tier '{account_tier}': {validation_error}", "warning")
+            # Don't block, just warn - user may have intentionally overridden
 
         # Load campaign if campaign_id provided
         campaign = None
@@ -1250,11 +1265,12 @@ def start_outreach():
         campaign_state['contacts_df'] = contacts_df  # Store full contact data
         campaign_state['variable_mapping'] = variable_mapping  # Store variable mapping
         campaign_state['sheet_url'] = sheet_url  # Store sheet URL for tracking updates
+        campaign_state['account_tier'] = account_tier  # Store account tier for reference
 
         # Start campaign in background thread
         thread = threading.Thread(
             target=run_outreach_campaign,
-            args=(username, password, usernames_list, message, dm_per_hour, dm_per_day, delay_min, delay_max, twofa_code),
+            args=(username, password, usernames_list, message, dm_per_hour, dm_per_day, delay_min, delay_max, twofa_code, account_tier),
             daemon=True
         )
         campaign_state['thread'] = thread
@@ -1340,6 +1356,31 @@ def get_campaign(campaign_id):
             return jsonify({'success': True, 'campaign': campaign})
         else:
             return jsonify({'success': False, 'error': 'Campaign not found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/account_tiers', methods=['GET'])
+def get_account_tiers():
+    """Get all available account tiers with their rate limits"""
+    try:
+        tiers = {}
+        for tier_id in at.get_all_tiers():
+            tiers[tier_id] = at.get_tier_for_display(tier_id)
+        return jsonify({'success': True, 'tiers': tiers})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/account_tiers/<tier_id>', methods=['GET'])
+def get_account_tier(tier_id):
+    """Get specific account tier details"""
+    try:
+        tier = at.get_tier_for_display(tier_id)
+        if tier:
+            tier['limits'] = at.get_tier_limits_for_api(tier_id)
+            tier['defaults'] = at.get_tier_defaults(tier_id)
+            return jsonify({'success': True, 'tier': tier})
+        else:
+            return jsonify({'success': False, 'error': 'Tier not found'}), 404
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
