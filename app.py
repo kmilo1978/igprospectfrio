@@ -23,6 +23,7 @@ import google_drive_client as gdc
 import variable_substitution as vs
 import campaign_tracking as ct
 import account_tiers as at
+import warmup_scheduler as ws
 
 # Fix Windows console encoding
 if sys.platform == 'win32':
@@ -1381,6 +1382,92 @@ def get_account_tier(tier_id):
             return jsonify({'success': True, 'tier': tier})
         else:
             return jsonify({'success': False, 'error': 'Tier not found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# ==================== WARMUP SCHEDULE API ====================
+
+@app.route('/api/warmup/start', methods=['POST'])
+def start_warmup():
+    """Start a warmup schedule for an account"""
+    try:
+        data = request.json
+        username = data.get('username') or os.getenv('INSTAGRAM_USERNAME')
+        account_tier = data.get('account_tier', 'nueva')
+        
+        if not username:
+            return jsonify({'success': False, 'error': 'Username required'}), 400
+        
+        progress = ws.start_warmup(username, account_tier)
+        
+        return jsonify({
+            'success': True,
+            'warmup': {
+                'username': progress.username,
+                'account_tier': progress.account_tier,
+                'total_days': progress.total_days,
+                'start_date': progress.warmup_start_date,
+                'end_date': progress.warmup_end_date,
+                'current_limits': {
+                    'dm_per_hour': progress.current_dm_per_hour,
+                    'dm_per_day': progress.current_dm_per_day,
+                    'delay_min': progress.current_delay_min,
+                    'delay_max': progress.current_delay_max
+                }
+            }
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/warmup/status/<username>', methods=['GET'])
+def get_warmup_status(username):
+    """Get warmup status for an account"""
+    try:
+        display = ws.get_warmup_schedule_display(username)
+        return jsonify({'success': True, 'warmup': display})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/warmup/active', methods=['GET'])
+def get_active_warmups():
+    """Get all active warmup schedules"""
+    try:
+        active = ws.list_active_warmups()
+        warmups = []
+        for w in active:
+            warmups.append({
+                'username': w.username,
+                'account_tier': w.account_tier,
+                'current_day': w.current_day,
+                'total_days': w.total_days,
+                'current_dm_per_hour': w.current_dm_per_hour,
+                'current_dm_per_day': w.current_dm_per_day
+            })
+        return jsonify({'success': True, 'warmups': warmups})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/warmup/cancel/<username>', methods=['POST'])
+def cancel_warmup(username):
+    """Cancel a warmup schedule"""
+    try:
+        cancelled = ws.cancel_warmup(username)
+        if cancelled:
+            return jsonify({'success': True, 'message': f'Warmup cancelled for {username}'})
+        else:
+            return jsonify({'success': False, 'error': 'No active warmup found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/warmup/complete/<username>', methods=['POST'])
+def complete_warmup(username):
+    """Mark warmup as completed early"""
+    try:
+        completed = ws.complete_warmup_early(username)
+        if completed:
+            return jsonify({'success': True, 'message': f'Warmup completed for {username}'})
+        else:
+            return jsonify({'success': False, 'error': 'No active warmup found'}), 404
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 

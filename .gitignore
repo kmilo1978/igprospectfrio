@@ -16,6 +16,9 @@ session.json
 session_*.json
 *.session
 
+# Warmup state (user-specific runtime data)
+warmup_state.json
+
 # Database files
 *.db
 *.sqlite
