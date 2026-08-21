@@ -9,10 +9,13 @@
 5. [Warmup Scheduler (Calentamiento Automatico)](#warmup-scheduler)
 6. [Uso via Web Dashboard](#uso-via-web-dashboard)
 7. [Uso via CLI (Linea de Comandos)](#uso-via-cli)
-8. [API Reference](#api-reference)
-9. [Buenas Practicas](#buenas-practicas)
-10. [Solucion de Problemas](#solucion-de-problemas)
-11. [Rotacion de Cuentas (Multi-Account)](#rotacion-de-cuentas-multi-account)
+8. [Personalizacion de Mensajes (Anti-Spam)](#personalizacion-de-mensajes-anti-spam)
+9. [Secuencias de Seguimiento (Follow-up)](#secuencias-de-seguimiento-follow-up)
+10. [Acortador de Links](#acortador-de-links)
+11. [API Reference](#api-reference)
+12. [Buenas Practicas](#buenas-practicas)
+13. [Solucion de Problemas](#solucion-de-problemas)
+14. [Rotacion de Cuentas (Multi-Account)](#rotacion-de-cuentas-multi-account)
 
 ---
 
@@ -419,18 +422,330 @@ python app.py
 
 ---
 
+## Personalizacion de Mensajes (Anti-Spam)
+
+El sistema de personalizacion asegura que cada mensaje enviado sea unico, evitando deteccion de spam por Instagram.
+
+### Variables de CSV (%variable%)
+
+Usa `%nombre_columna%` para insertar datos del CSV/Excel de cada contacto:
+
+```
+%greeting% %name% %emoji%
+
+{Vi tu perfil|Me gustó tu contenido} y me pareció genial.
+Trabajo en %company% y creo que podríamos colaborar.
+
+%closing%
+```
+
+### Variables Built-in (automaticas)
+
+No requieren columna en el CSV - se generan automaticamente:
+
+| Variable | Descripcion | Ejemplo |
+|----------|-------------|---------|
+| `%date%` | Fecha actual | 21/08/2026 |
+| `%day%` | Dia de la semana | Viernes |
+| `%month%` | Mes actual | agosto |
+| `%time%` | Hora actual | 14:30 |
+| `%time_greeting%` | Saludo segun hora | Buenas tardes |
+| `%greeting%` | Saludo casual aleatorio | Hola / Hey / Qué tal |
+| `%greeting_formal%` | Saludo formal aleatorio | Buen día / Estimado |
+| `%closing%` | Despedida aleatoria | Saludos / Un abrazo |
+| `%emoji%` | Emoji amigable aleatorio | 👋 / 🚀 / ✨ |
+| `%emoji_pro%` | Emoji profesional | 📈 / 🤝 / 💼 |
+| `%connector%` | Conector de ideas | Por cierto / Además |
+| `%intro_casual%` | Intro casual | Vi tu perfil y... |
+| `%intro_professional%` | Intro profesional | He estado siguiendo su trabajo... |
+| `%br%` | Salto de linea | \\n |
+| `%link%` | URL (solo en paso 3+) | https://bit.ly/xxx |
+
+### Spin Syntax (Anti-Spam)
+
+Usa `{opcion1|opcion2|opcion3}` para que cada mensaje sea diferente:
+
+```
+{Hola|Hey|Qué tal} %name%,
+
+{Vi tu perfil|Me gustó tu contenido|Estuve viendo tu trabajo} y {me pareció genial|me encantó|me llamó la atención}.
+
+{¿Te gustaría saber más?|¿Qué opinas?|¿Hablamos?}
+```
+
+**Resultado**: Cada contacto recibe una combinacion diferente. Si tienes 3 spins con 3 opciones cada uno = 27 mensajes unicos posibles.
+
+### Spins anidados
+
+```
+{Hola|Hey {amigo|crack|compa}}
+```
+
+Puede generar: "Hola", "Hey amigo", "Hey crack", "Hey compa"
+
+### Score Anti-Spam
+
+Verifica que tan unico sera tu mensaje:
+
+```bash
+curl -X POST http://localhost:8000/api/personalization/score \
+  -H "Content-Type: application/json" \
+  -d '{"message": "{Hola|Hey} %name%, {vi tu perfil|me gustó tu trabajo}..."}'
+```
+
+Respuesta:
+```json
+{
+  "score": 75,
+  "level": "Alto",
+  "spin_groups": 2,
+  "possible_combinations": 4,
+  "recommendations": []
+}
+```
+
+| Score | Nivel | Significado |
+|-------|-------|-------------|
+| 0-39 | Bajo | Muy repetitivo, riesgo de spam |
+| 40-69 | Medio | Aceptable pero mejorable |
+| 70-100 | Alto | Buena variacion, bajo riesgo |
+
+### Preview de personalizacion
+
+```bash
+curl -X POST http://localhost:8000/api/personalization/preview \
+  -H "Content-Type: application/json" \
+  -d '{
+    "message": "{Hola|Hey} %name%, {vi tu perfil|me gustó tu trabajo}",
+    "contact_data": {"name": "María"}
+  }'
+```
+
+Devuelve 3 variaciones diferentes del mensaje para que veas como queda.
+
+---
+
+## Secuencias de Seguimiento (Follow-up)
+
+Las secuencias permiten enviar multiples mensajes a cada contacto con delays entre ellos. Ideal para seguimiento automatico.
+
+### Reglas importantes
+
+1. **URLs solo despues del mensaje 2** - Instagram penaliza links en primeros mensajes
+2. **Maximo 10 pasos** por secuencia
+3. **Se detiene automaticamente** si el contacto responde
+4. **Delays configurables** entre cada paso (en horas)
+
+### Crear una secuencia
+
+```bash
+curl -X POST http://localhost:8000/api/sequences \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Prospeccion B2B",
+    "description": "3 mensajes de seguimiento con link en el tercero",
+    "url_after_step": 2,
+    "default_url": "https://miempresa.com/oferta",
+    "shorten_urls": true,
+    "steps": [
+      {
+        "message_body": "%greeting% %name% %emoji%\n\n{Vi tu perfil|Me llamó la atención tu trabajo} y {me pareció interesante|me gustó mucho}.\n\nTrabajo en %industry% y creo que podríamos colaborar.\n\n{¿Te cuento más?|¿Te interesa?}",
+        "delay_hours": 0,
+        "step_type": "intro"
+      },
+      {
+        "message_body": "%greeting% %name%\n\n{Quería hacer seguimiento|Te escribo de nuevo}. {Entiendo que estás ocupado/a|Sé que tienes mucho trabajo}.\n\n{Hemos ayudado a empresas similares|Trabajamos con negocios como el tuyo} a crecer.\n\n{¿Tienes 5 minutos?|¿Coordinamos una llamada?}",
+        "delay_hours": 48,
+        "step_type": "follow_up"
+      },
+      {
+        "message_body": "%name%, {último mensaje|no quiero ser insistente} %emoji%\n\nTe dejo {un link con más info|los detalles}: %link%\n\n{Si te interesa, me avisas|Sin presión, ahí queda}.\n\n%closing%",
+        "delay_hours": 72,
+        "step_type": "offer",
+        "url": "https://miempresa.com/oferta"
+      }
+    ]
+  }'
+```
+
+### Usar plantillas pre-hechas
+
+```bash
+# Ver plantillas disponibles
+curl http://localhost:8000/api/sequences/templates
+```
+
+Plantillas incluidas:
+- **Prospección B2B** (3 pasos) - Para empresas
+- **Colaboración Influencer** (4 pasos) - Para creadores
+- **Venta de Servicio** (3 pasos) - Para freelancers
+
+### Enrollar contactos en una secuencia
+
+```bash
+curl -X POST http://localhost:8000/api/sequences/SEQ_ID/enroll \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "contacto_ig",
+    "contact_data": {
+      "name": "Carlos",
+      "company": "TechCo",
+      "industry": "marketing digital"
+    }
+  }'
+```
+
+### Ver mensajes pendientes
+
+```bash
+curl http://localhost:8000/api/sequences/SEQ_ID/pending
+```
+
+### Ver progreso de la secuencia
+
+```bash
+curl http://localhost:8000/api/sequences/SEQ_ID/progress
+```
+
+Respuesta:
+```json
+{
+  "total_enrolled": 50,
+  "active": 35,
+  "completed": 10,
+  "replied": 5,
+  "reply_rate": 10.0,
+  "step_distribution": {"1": 20, "2": 10, "3": 5}
+}
+```
+
+### Marcar que un contacto respondio
+
+```bash
+curl -X POST http://localhost:8000/api/sequences/SEQ_ID/contact/username/replied
+```
+
+Esto detiene automaticamente la secuencia para ese contacto.
+
+### Flujo de una secuencia
+
+```
+Dia 0: Mensaje 1 (intro, sin link)
+         ↓ espera 48h
+Dia 2: Mensaje 2 (follow-up, sin link)
+         ↓ espera 72h
+Dia 5: Mensaje 3 (oferta + link acortado)
+         ↓
+       FIN (o se detiene antes si responde)
+```
+
+---
+
+## Acortador de Links
+
+El sistema permite acortar URLs automaticamente para que los mensajes se vean mas limpios y trackear clicks.
+
+### Servicios soportados
+
+| Servicio | API Key | Ventaja |
+|----------|---------|---------|
+| **TinyURL** | No necesita | Gratis, sin limites, funciona de inmediato |
+| **Bitly** | Si (gratis) | Dominios custom, analytics de clicks |
+| **Custom** | Tu dominio | Control total, tu propia marca |
+
+### Configuracion en `.env`
+
+```env
+# TinyURL (default, sin config)
+SHORTENER_SERVICE=tinyurl
+
+# O Bitly (necesita API key)
+SHORTENER_SERVICE=bitly
+BITLY_API_KEY=tu_api_key_aqui
+
+# O dominio propio
+SHORTENER_SERVICE=custom
+CUSTOM_SHORT_DOMAIN=https://tudominio.com/r/
+```
+
+### Acortar un link via API
+
+```bash
+curl -X POST http://localhost:8000/api/links/shorten \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://miempresa.com/landing-page-larga?ref=123",
+    "campaign_name": "cold_outreach",
+    "add_tracking": true
+  }'
+```
+
+Respuesta:
+```json
+{
+  "success": true,
+  "original_url": "https://miempresa.com/landing-page-larga?ref=123",
+  "shortened_url": "https://tinyurl.com/abc123",
+  "service": "tinyurl"
+}
+```
+
+### Tracking UTM automatico
+
+Cada link enviado incluye parametros UTM para Google Analytics:
+
+```
+https://miempresa.com/oferta?utm_source=instagram&utm_medium=dm&utm_campaign=cold_outreach&utm_content=usuario_destino
+```
+
+Asi sabes exactamente que contacto hizo click y de que campana vino.
+
+### Usar %link% en mensajes
+
+En tus secuencias, usa `%link%` donde quieras insertar la URL:
+
+```
+Mira los detalles aqui: %link%
+```
+
+El sistema automaticamente:
+1. Toma la URL configurada en el paso de la secuencia
+2. Agrega parametros UTM con el nombre del contacto
+3. Acorta el link con el servicio configurado
+4. Inserta el link acortado en el mensaje
+
+> **Importante**: `%link%` solo funciona en pasos posteriores al paso 2 (configurable con `url_after_step`). En los primeros mensajes se ignora para proteger tu cuenta.
+
+### Preview de link
+
+```bash
+curl -X POST http://localhost:8000/api/links/preview \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://miempresa.com/oferta",
+    "campaign_name": "b2b_outreach",
+    "contact_username": "juan_perez",
+    "shorten": true
+  }'
+```
+
+---
+
 ## Estructura del Proyecto
 
 ```
 igprospectfrio/
 ├── app.py                    # Servidor web Flask (dashboard)
 ├── account_tiers.py          # Definicion de tiers y rate limits
+├── account_pool.py           # Pool de cuentas y rotacion
 ├── warmup_scheduler.py       # Sistema de calentamiento automatico
 ├── send_bulk_from_csv.py     # CLI para envio masivo
 ├── instagram_client.py       # Cliente de Instagram (instagrapi)
 ├── campaign_manager.py       # Gestion de campanas
 ├── campaign_tracking.py      # Tracking de resultados
-├── variable_substitution.py  # Sustitucion de variables en mensajes
+├── variable_substitution.py  # Personalizacion + spin syntax anti-spam
+├── sequence_manager.py       # Secuencias de seguimiento multi-paso
+├── link_shortener.py         # Acortador de links + UTM tracking
 ├── database.py               # Base de datos local
 ├── google_drive_client.py    # Cliente de Google Drive
 ├── templates/                # HTML del dashboard
@@ -442,7 +757,11 @@ igprospectfrio/
 │   ├── example_b2b_outreach.json
 │   ├── example_event_invitation.json
 │   └── example_influencer_collab.json
-├── warmup_state.json         # Estado del warmup (generado automaticamente)
+├── sequences/                # Secuencias de seguimiento (generado)
+├── warmup_state.json         # Estado del warmup (runtime)
+├── sequence_state.json       # Estado de secuencias por contacto (runtime)
+├── account_pool.json         # Pool de cuentas (contiene credenciales, runtime)
+├── link_cache.json           # Cache de links acortados (runtime)
 ├── .env                      # Variables de entorno (no se sube a git)
 ├── .env.example              # Ejemplo de configuracion
 └── README.md                 # Documentacion general

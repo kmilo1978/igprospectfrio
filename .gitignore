@@ -22,6 +22,10 @@ warmup_state.json
 # Account pool (contains credentials - never commit)
 account_pool.json
 
+# Sequence state and link cache (runtime data)
+sequence_state.json
+link_cache.json
+
 # Database files
 *.db
 *.sqlite

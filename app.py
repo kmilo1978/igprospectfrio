@@ -25,6 +25,8 @@ import campaign_tracking as ct
 import account_tiers as at
 import warmup_scheduler as ws
 import account_pool as ap
+import sequence_manager as sm
+import link_shortener as ls
 
 # Fix Windows console encoding
 if sys.platform == 'win32':
@@ -1593,6 +1595,279 @@ def get_pool_capacity():
     try:
         capacity = ap.get_pool_capacity()
         return jsonify({'success': True, 'capacity': capacity})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# ==================== SEQUENCES API ====================
+
+@app.route('/api/sequences', methods=['GET'])
+def list_sequences():
+    """List all sequences"""
+    try:
+        active_only = request.args.get('active_only', 'false').lower() == 'true'
+        sequences = sm.list_sequences(active_only=active_only)
+        return jsonify({'success': True, 'sequences': sequences})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences', methods=['POST'])
+def create_sequence():
+    """Create a new follow-up sequence"""
+    try:
+        data = request.json
+        name = data.get('name')
+        steps = data.get('steps', [])
+        description = data.get('description', '')
+        url_after_step = data.get('url_after_step', 2)
+        default_url = data.get('default_url', '')
+        shorten_urls = data.get('shorten_urls', True)
+
+        if not name:
+            return jsonify({'success': False, 'error': 'Sequence name is required'}), 400
+        if not steps:
+            return jsonify({'success': False, 'error': 'At least 1 step is required'}), 400
+
+        seq = sm.create_sequence(
+            name=name,
+            steps=steps,
+            description=description,
+            url_after_step=url_after_step,
+            default_url=default_url,
+            shorten_urls=shorten_urls
+        )
+        return jsonify({'success': True, 'sequence': seq})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>', methods=['GET'])
+def get_sequence(sequence_id):
+    """Get a specific sequence"""
+    try:
+        seq = sm.load_sequence(sequence_id)
+        if seq:
+            return jsonify({'success': True, 'sequence': seq})
+        return jsonify({'success': False, 'error': 'Sequence not found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>', methods=['PUT'])
+def update_sequence(sequence_id):
+    """Update a sequence"""
+    try:
+        data = request.json
+        seq = sm.update_sequence(sequence_id, data)
+        return jsonify({'success': True, 'sequence': seq})
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>', methods=['DELETE'])
+def delete_sequence(sequence_id):
+    """Delete a sequence"""
+    try:
+        deleted = sm.delete_sequence(sequence_id)
+        if deleted:
+            return jsonify({'success': True, 'message': 'Sequence deleted'})
+        return jsonify({'success': False, 'error': 'Sequence not found'}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/templates', methods=['GET'])
+def get_sequence_templates():
+    """Get pre-built sequence templates"""
+    try:
+        templates = sm.get_sequence_templates()
+        return jsonify({'success': True, 'templates': templates})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>/enroll', methods=['POST'])
+def enroll_in_sequence(sequence_id):
+    """Enroll a contact in a sequence"""
+    try:
+        data = request.json
+        username = data.get('username')
+        contact_data = data.get('contact_data', {})
+
+        if not username:
+            return jsonify({'success': False, 'error': 'Username required'}), 400
+
+        enrolled = sm.enroll_contact(sequence_id, username, contact_data)
+        if enrolled:
+            return jsonify({'success': True, 'message': f'{username} enrolled in sequence'})
+        return jsonify({'success': False, 'error': 'Contact already enrolled'}), 409
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>/progress', methods=['GET'])
+def get_sequence_progress(sequence_id):
+    """Get sequence execution progress"""
+    try:
+        progress = sm.get_sequence_progress(sequence_id)
+        return jsonify({'success': True, 'progress': progress})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>/pending', methods=['GET'])
+def get_sequence_pending(sequence_id):
+    """Get pending messages for a sequence"""
+    try:
+        pending = sm.get_pending_messages(sequence_id)
+        return jsonify({'success': True, 'pending': pending, 'count': len(pending)})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>/contact/<username>/replied', methods=['POST'])
+def mark_contact_replied(sequence_id, username):
+    """Mark a contact as having replied (stops the sequence)"""
+    try:
+        sm.mark_contact_replied(sequence_id, username)
+        return jsonify({'success': True, 'message': f'Sequence stopped for {username} (replied)'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/sequences/<sequence_id>/contact/<username>/stop', methods=['POST'])
+def stop_contact_in_sequence(sequence_id, username):
+    """Stop a sequence for a specific contact"""
+    try:
+        data = request.json or {}
+        reason = data.get('reason', 'manual')
+        sm.stop_contact_sequence(sequence_id, username, reason)
+        return jsonify({'success': True, 'message': f'Sequence stopped for {username}'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# ==================== LINK SHORTENER API ====================
+
+@app.route('/api/links/shorten', methods=['POST'])
+def shorten_link():
+    """Shorten a URL"""
+    try:
+        data = request.json
+        url = data.get('url')
+        service = data.get('service')  # Optional override
+        campaign_name = data.get('campaign_name', '')
+        add_tracking = data.get('add_tracking', True)
+
+        if not url:
+            return jsonify({'success': False, 'error': 'URL is required'}), 400
+
+        if not ls.is_valid_url(url):
+            return jsonify({'success': False, 'error': 'Invalid URL format'}), 400
+
+        # Add tracking if requested
+        if add_tracking and campaign_name:
+            url = ls.add_utm_params(url, campaign=campaign_name)
+
+        # Shorten
+        short_url = ls.shorten_url(url, service=service)
+
+        return jsonify({
+            'success': True,
+            'original_url': data.get('url'),
+            'shortened_url': short_url,
+            'service': service or ls.SHORTENER_SERVICE
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/links/config', methods=['GET'])
+def get_link_config():
+    """Get link shortener configuration"""
+    try:
+        config = ls.get_shortener_config()
+        return jsonify({'success': True, 'config': config})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/links/preview', methods=['POST'])
+def preview_link():
+    """Preview what a link will look like with tracking + shortening"""
+    try:
+        data = request.json
+        url = data.get('url', '')
+        campaign_name = data.get('campaign_name', '')
+        contact_username = data.get('contact_username', 'example_user')
+        shorten = data.get('shorten', True)
+
+        if not url:
+            return jsonify({'success': False, 'error': 'URL is required'}), 400
+
+        final = ls.prepare_link_for_message(
+            url,
+            campaign_name=campaign_name,
+            contact_username=contact_username,
+            shorten=shorten,
+            add_tracking=True
+        )
+
+        return jsonify({
+            'success': True,
+            'original': url,
+            'final': final,
+            'shortened': shorten
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# ==================== PERSONALIZATION API ====================
+
+@app.route('/api/personalization/variables', methods=['GET'])
+def get_available_variables():
+    """Get all available built-in variables"""
+    try:
+        variables = vs.get_available_variables_info()
+        return jsonify({'success': True, 'variables': variables})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/personalization/score', methods=['POST'])
+def get_message_score():
+    """Calculate anti-spam uniqueness score for a message"""
+    try:
+        data = request.json
+        message = data.get('message', '')
+
+        if not message:
+            return jsonify({'success': False, 'error': 'Message is required'}), 400
+
+        score = vs.get_message_uniqueness_score(message)
+        return jsonify({'success': True, 'score': score})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/personalization/preview', methods=['POST'])
+def preview_personalization():
+    """Preview personalized message with sample data"""
+    try:
+        data = request.json
+        message = data.get('message', '')
+        contact_data = data.get('contact_data', {'name': 'Juan', 'company': 'TechCo'})
+        link_url = data.get('link_url')
+
+        if not message:
+            return jsonify({'success': False, 'error': 'Message is required'}), 400
+
+        # Generate 3 variations to show spin syntax effect
+        variations = []
+        variables = vs.detect_variables(message)
+        mapping = {v: v for v in variables if v in contact_data}
+
+        for i in range(3):
+            personalized = vs.personalize_message(
+                message, contact_data, mapping, link_url=link_url
+            )
+            variations.append(personalized)
+
+        return jsonify({
+            'success': True,
+            'variations': variations,
+            'variables_detected': variables,
+            'spin_groups': vs.detect_spin_groups(message)
+        })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
