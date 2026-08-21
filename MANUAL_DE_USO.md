@@ -1,0 +1,459 @@
+# Manual de Uso - Instagram Outreach Tool
+
+## Tabla de Contenidos
+
+1. [Descripcion General](#descripcion-general)
+2. [Instalacion](#instalacion)
+3. [Configuracion](#configuracion)
+4. [Sistema de Tiers (Niveles de Cuenta)](#sistema-de-tiers)
+5. [Warmup Scheduler (Calentamiento Automatico)](#warmup-scheduler)
+6. [Uso via Web Dashboard](#uso-via-web-dashboard)
+7. [Uso via CLI (Linea de Comandos)](#uso-via-cli)
+8. [API Reference](#api-reference)
+9. [Buenas Practicas](#buenas-practicas)
+10. [Solucion de Problemas](#solucion-de-problemas)
+
+---
+
+## Descripcion General
+
+Instagram Outreach Tool es una herramienta de automatizacion para envio de mensajes directos (DMs) en Instagram, disenada para prospeccion en frio. Incluye:
+
+- **Rate limiting inteligente** basado en la edad de la cuenta
+- **Warmup automatico** para cuentas nuevas
+- **Dashboard web** con interfaz visual
+- **CLI** para ejecucion desde terminal
+- **Integracion con Google Sheets/Drive** para listas de contactos
+- **Sistema de campanas** con mensajes secuenciales
+- **Tracking** de outreach y resultados
+
+---
+
+## Instalacion
+
+### Requisitos
+
+- Python 3.10+
+- pip (gestor de paquetes de Python)
+
+### Pasos
+
+```bash
+# 1. Clonar repositorio
+git clone https://github.com/kmilo1978/igprospectfrio.git
+cd igprospectfrio
+
+# 2. Instalar dependencias
+pip install flask instagrapi pandas gspread google-auth google-api-python-client python-dotenv
+
+# 3. Configurar variables de entorno
+cp .env.example .env
+# Editar .env con tus credenciales
+```
+
+---
+
+## Configuracion
+
+### Archivo `.env`
+
+```env
+# Credenciales de Instagram (OBLIGATORIO)
+INSTAGRAM_USERNAME=tu_usuario
+INSTAGRAM_PASSWORD=tu_password
+
+# Notificaciones (OPCIONAL)
+WEBHOOK_URL=https://discord.com/api/webhooks/tu_webhook
+NOTIFICATION_EMAIL=tu_email@ejemplo.com
+
+# Rate Limiting Legacy (solo para CLI sin --tier)
+DM_PER_HOUR=10
+DM_PER_DAY=50
+DELAY_BETWEEN_DMS=180
+
+# Puerto del Dashboard
+DASHBOARD_PORT=5000
+```
+
+### Google Sheets (Opcional)
+
+Si quieres usar Google Sheets como fuente de contactos, consulta `GOOGLE_SHEETS_SETUP.md` para configurar las credenciales de servicio.
+
+---
+
+## Sistema de Tiers
+
+El sistema clasifica tu cuenta de Instagram segun su edad y aplica limites de envio seguros automaticamente.
+
+### Tabla de Tiers
+
+| Tier | Edad de cuenta | DMs/dia | DMs/hora | Delay entre DMs | Calentamiento |
+|------|---------------|---------|----------|-----------------|---------------|
+| **Nueva** | < 1 mes | 10-15 | 3-5 | 5-10 min | 3-4 semanas |
+| **En crecimiento** | 1-3 meses | 20-30 | 5-8 | 4-5 min | 2 semanas |
+| **Establecida** | 3-6 meses | 30-40 | 8-10 | 3-4 min | 1 semana |
+| **Muy establecida** | > 6 meses | 40-50 | 10-15 | 3 min | 3-5 dias |
+
+### Como elegir tu tier
+
+1. **Nueva**: Creaste la cuenta hace menos de 1 mes. Usa los limites mas conservadores.
+2. **En crecimiento**: Tu cuenta tiene 1-3 meses. Ya tiene algo de historial.
+3. **Establecida**: 3-6 meses de antiguedad. Cuenta consolidada.
+4. **Muy establecida**: Mas de 6 meses. Maxima capacidad.
+
+> **Importante**: Si no estas seguro, siempre elige el tier mas conservador. Es mejor enviar menos DMs que perder la cuenta.
+
+---
+
+## Warmup Scheduler
+
+El warmup (calentamiento) es un proceso gradual que incrementa los limites de envio desde el minimo hasta el objetivo a lo largo del periodo de calentamiento.
+
+### Como funciona
+
+1. **Dia 1**: Se usan los limites minimos del tier (ej: 3 DMs/hora para cuenta nueva)
+2. **Progreso lineal**: Cada dia se incrementan los limites proporcionalmente
+3. **Dia final**: Se alcanzan los limites objetivo (punto medio del rango del tier)
+
+### Ejemplo para cuenta "Nueva" (21 dias de warmup)
+
+| Dia | DMs/hora | DMs/dia | Delay |
+|-----|----------|---------|-------|
+| 1 | 3 | 10 | 600s (10 min) |
+| 7 | 3 | 11 | 500s (8.3 min) |
+| 14 | 3 | 12 | 400s (6.6 min) |
+| 21 | 4 | 12 | 300s (5 min) |
+
+### Iniciar warmup via CLI
+
+```bash
+python send_bulk_from_csv.py contactos.csv mensaje.txt --tier nueva --start-warmup
+```
+
+### Iniciar warmup via API
+
+```bash
+curl -X POST http://localhost:8000/api/warmup/start \
+  -H "Content-Type: application/json" \
+  -d '{"username": "mi_usuario", "account_tier": "nueva"}'
+```
+
+### Ver estado del warmup
+
+```bash
+curl http://localhost:8000/api/warmup/status/mi_usuario
+```
+
+### Cancelar warmup
+
+```bash
+curl -X POST http://localhost:8000/api/warmup/cancel/mi_usuario
+```
+
+---
+
+## Uso via Web Dashboard
+
+### Iniciar el servidor
+
+```bash
+python app.py
+```
+
+El dashboard estara disponible en: **http://127.0.0.1:8000**
+
+### Paginas disponibles
+
+| URL | Descripcion |
+|-----|-------------|
+| `/dashboard` | Panel principal con estadisticas |
+| `/outreach` | Envio masivo de DMs |
+| `/campaigns` | Gestion de campanas |
+
+### Flujo de uso (Outreach)
+
+1. **Abrir** http://127.0.0.1:8000/outreach
+2. **Ingresar credenciales** de Instagram
+3. **Seleccionar fuente de contactos**:
+   - Subir archivo CSV/Excel
+   - URL de Google Sheets
+   - Navegar Google Drive
+4. **Seleccionar tier de cuenta** en el dropdown "Account Type"
+   - Los limites se auto-ajustan al tier seleccionado
+5. **Escribir mensaje** o seleccionar una campana existente
+6. **Ajustar rate limits** si es necesario (los valores default son seguros)
+7. **Click "Start Outreach Campaign"**
+8. **Monitorear progreso** en el panel derecho (logs en tiempo real)
+
+### Variables en mensajes
+
+Puedes usar variables en los mensajes que se sustituyen automaticamente:
+
+```
+Hola %name%, vi tu perfil en Instagram y me encanto tu trabajo.
+Te contacto porque %reason%.
+```
+
+Variables disponibles (dependen de las columnas en tu archivo):
+- `%name%` - Nombre del contacto
+- `%instagram%` - Username de Instagram
+- Cualquier columna del CSV/Excel
+
+---
+
+## Uso via CLI
+
+### Comando basico
+
+```bash
+python send_bulk_from_csv.py <archivo_csv> <archivo_mensaje> [opciones]
+```
+
+### Opciones disponibles
+
+| Opcion | Descripcion |
+|--------|-------------|
+| `--tier`, `-t` | Tier de cuenta: `nueva`, `crecimiento`, `establecida`, `muy_establecida` |
+| `--start-row`, `-s` | Fila desde la que empezar (default: 1) |
+| `--dm-per-hour` | Override limite DMs por hora |
+| `--dm-per-day` | Override limite DMs por dia |
+| `--delay-min` | Override delay minimo (segundos) |
+| `--delay-max` | Override delay maximo (segundos) |
+| `--start-warmup` | Iniciar calentamiento automatico |
+
+### Ejemplos
+
+```bash
+# Cuenta nueva con warmup automatico
+python send_bulk_from_csv.py leads.csv mensaje.txt --tier nueva --start-warmup
+
+# Cuenta establecida, empezar desde fila 50
+python send_bulk_from_csv.py leads.csv mensaje.txt --tier establecida --start-row 50
+
+# Con limites personalizados
+python send_bulk_from_csv.py leads.csv mensaje.txt --tier crecimiento --dm-per-hour 6 --dm-per-day 25
+
+# Sin tier (usa defaults del .env)
+python send_bulk_from_csv.py leads.csv mensaje.txt
+```
+
+### Formato del archivo CSV
+
+El archivo CSV debe tener al menos una columna llamada `instagram`:
+
+```csv
+name,instagram,company
+Juan Perez,@juanperez,Empresa ABC
+Maria Lopez,https://instagram.com/marialopez,Startup XYZ
+Carlos Ruiz,carlos_ruiz,Freelancer
+```
+
+Formatos aceptados para la columna `instagram`:
+- `@username`
+- `username`
+- `https://www.instagram.com/username`
+- `https://instagram.com/username/`
+
+### Formato del archivo de mensaje
+
+Archivo de texto plano (`.txt`) con el contenido del mensaje:
+
+```
+Hola! Vi tu perfil y me parecio muy interesante tu trabajo.
+
+Me gustaria hablar contigo sobre una oportunidad de colaboracion.
+
+Te parece si coordinamos una llamada esta semana?
+```
+
+---
+
+## API Reference
+
+### Account Tiers
+
+| Endpoint | Metodo | Descripcion |
+|----------|--------|-------------|
+| `/api/account_tiers` | GET | Listar todos los tiers |
+| `/api/account_tiers/<tier_id>` | GET | Detalle de un tier |
+
+### Warmup
+
+| Endpoint | Metodo | Descripcion |
+|----------|--------|-------------|
+| `/api/warmup/start` | POST | Iniciar warmup |
+| `/api/warmup/status/<username>` | GET | Estado del warmup |
+| `/api/warmup/active` | GET | Listar warmups activos |
+| `/api/warmup/cancel/<username>` | POST | Cancelar warmup |
+| `/api/warmup/complete/<username>` | POST | Completar warmup antes |
+
+### Campanas
+
+| Endpoint | Metodo | Descripcion |
+|----------|--------|-------------|
+| `/api/campaigns` | GET | Listar campanas |
+| `/api/campaigns` | POST | Crear campana |
+| `/api/campaigns/<id>` | GET | Detalle de campana |
+
+### Outreach
+
+| Endpoint | Metodo | Descripcion |
+|----------|--------|-------------|
+| `/api/outreach/start` | POST | Iniciar envio masivo |
+| `/api/outreach/status` | GET | Estado del envio actual |
+| `/api/outreach/pause` | POST | Pausar envio |
+| `/api/outreach/resume` | POST | Reanudar envio |
+| `/api/outreach/stop` | POST | Detener envio |
+
+### Ejemplo: Iniciar warmup
+
+```bash
+curl -X POST http://localhost:8000/api/warmup/start \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "mi_cuenta_ig",
+    "account_tier": "nueva"
+  }'
+```
+
+Respuesta:
+```json
+{
+  "success": true,
+  "warmup": {
+    "username": "mi_cuenta_ig",
+    "account_tier": "nueva",
+    "total_days": 21,
+    "start_date": "2026-08-21T22:00:00",
+    "end_date": "2026-09-11T22:00:00",
+    "current_limits": {
+      "dm_per_hour": 3,
+      "dm_per_day": 10,
+      "delay_min": 600,
+      "delay_max": 660
+    }
+  }
+}
+```
+
+---
+
+## Buenas Practicas
+
+### Para evitar bloqueos de cuenta
+
+1. **Siempre usa el tier correcto** para la edad de tu cuenta
+2. **Activa el warmup** para cuentas nuevas o que llevan tiempo inactivas
+3. **No envies mensajes identicos** a todos - usa variables para personalizar
+4. **Varia los horarios** de envio (no envies solo en un bloque de horas)
+5. **Manten actividad organica** en la cuenta (likes, stories, comentarios)
+6. **Si recibes un warning de Instagram**, para inmediatamente y espera 24-48h
+
+### Contenido del mensaje
+
+- **Personaliza**: Usa `%name%` y otras variables
+- **Se breve**: Mensajes de 2-3 oraciones funcionan mejor
+- **No seas spam**: Ofrece valor real, no solo vendas
+- **Incluye pregunta**: Invita a responder para generar conversacion
+- **Evita links** en el primer mensaje (Instagram los penaliza)
+
+### Frecuencia recomendada
+
+| Dia de la semana | Mejor horario |
+|------------------|---------------|
+| Lunes-Viernes | 9:00-12:00 / 14:00-17:00 |
+| Sabado | 10:00-13:00 |
+| Domingo | Descanso (no enviar) |
+
+### Senales de alerta (parar inmediatamente si)
+
+- Instagram muestra "Action Blocked"
+- Los DMs empiezan a fallar seguidos
+- Recibes aviso de "Suspicious Activity"
+- La cuenta pide verificacion telefonica
+
+---
+
+## Solucion de Problemas
+
+### Error: "ModuleNotFoundError: No module named 'instagrapi'"
+
+```bash
+pip install instagrapi
+```
+
+### Error: "Login failed"
+
+- Verifica usuario y password en `.env`
+- Si tienes 2FA, ingresa el codigo en el campo correspondiente
+- Espera 30 minutos si hubo intentos fallidos previos
+
+### Error: "Rate limited" durante el envio
+
+- El sistema se detiene automaticamente
+- Espera al menos 24 horas antes de reintentar
+- Considera bajar al tier inferior la proxima vez
+
+### El warmup no progresa
+
+- El warmup se actualiza cada vez que ejecutas el script
+- Verifica el archivo `warmup_state.json` existe
+- Usa `/api/warmup/status/<username>` para ver el estado actual
+
+### CSV no se lee correctamente
+
+- Asegurate de que el archivo tiene header con columna `instagram`
+- Usa encoding UTF-8
+- Formatos soportados: `.csv`, `.xlsx`, `.xls`
+
+### El dashboard no arranca
+
+```bash
+# Verifica que todas las dependencias estan instaladas
+pip install flask instagrapi pandas gspread google-auth google-api-python-client python-dotenv
+
+# Ejecuta en modo debug para ver errores
+python app.py
+```
+
+---
+
+## Estructura del Proyecto
+
+```
+igprospectfrio/
+├── app.py                    # Servidor web Flask (dashboard)
+├── account_tiers.py          # Definicion de tiers y rate limits
+├── warmup_scheduler.py       # Sistema de calentamiento automatico
+├── send_bulk_from_csv.py     # CLI para envio masivo
+├── instagram_client.py       # Cliente de Instagram (instagrapi)
+├── campaign_manager.py       # Gestion de campanas
+├── campaign_tracking.py      # Tracking de resultados
+├── variable_substitution.py  # Sustitucion de variables en mensajes
+├── database.py               # Base de datos local
+├── google_drive_client.py    # Cliente de Google Drive
+├── templates/                # HTML del dashboard
+│   ├── dashboard.html
+│   ├── outreach.html
+│   ├── campaigns.html
+│   └── campaign_editor.html
+├── campaigns/                # Plantillas de campanas
+│   ├── example_b2b_outreach.json
+│   ├── example_event_invitation.json
+│   └── example_influencer_collab.json
+├── warmup_state.json         # Estado del warmup (generado automaticamente)
+├── .env                      # Variables de entorno (no se sube a git)
+├── .env.example              # Ejemplo de configuracion
+└── README.md                 # Documentacion general
+```
+
+---
+
+## Contacto y Soporte
+
+- **Repositorio**: https://github.com/kmilo1978/igprospectfrio
+- **Issues**: https://github.com/kmilo1978/igprospectfrio/issues
+
+---
+
+*Ultima actualizacion: Agosto 2026*
