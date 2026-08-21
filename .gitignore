@@ -41,6 +41,7 @@ prospects.csv
 # Log and debug files
 *.log
 *.txt
+!requirements.txt
 logs/
 error_trace.txt
 track_*.txt
